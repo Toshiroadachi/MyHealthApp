@@ -251,14 +251,16 @@ const DEFAULT_MENUS = [
   ['トレッドミル ランニング', ['心肺（持久力）', '大腿四頭筋', 'ふくらはぎ'], 'treadmill'],
   ['トレッドミル インクラインウォーク', ['心肺（持久力）', '大臀筋', 'ふくらはぎ'], 'treadmill'],
 ];
-const DATA_VERSION = 9;
+const DATA_VERSION = 10;
 // バージョンごとに追加した初期メニュー（既存ユーザーにも自動で追加する）
 const MENUS_ADDED_IN = { 3: ['ナローベンチプレス', 'インクラインベンチプレス', 'チェストプレス', 'インクラインアームカール'], 4: ['腹筋7種目'], 5: ['チンニングアシスト'], 6: ['ブルガリアンスクワット'], 7: ['ディップス'], 8: ['アップライトロー'], 9: ['前腕サーキット'] };
 // ＋/− の重量の刻み。メニューごとに決められる（null は設定の刻みを使う）
 const WEIGHT_STEPS = [0.5, 1, 1.25, 2.5, 5];
 // 記録画面に出すメニューの説明
 const MENU_NOTES = { '前腕サーキット': 'ダンベルを両手に持って ①手首を上に振る → ②下に振る → ③回す → ④ダンベルを離してグーパー（各種目を同じ秒数）' };
-const DEFAULT_WEIGHT_STEP = { 'アームカール': 1, 'インクラインアームカール': 1, '前腕サーキット': 1 };
+const DEFAULT_WEIGHT_STEP = { 'アームカール': 1, 'インクラインアームカール': 1, '前腕サーキット': 1, 'サイドレイズ': 1 };
+// バージョンごとに既存メニューへ当てはめる重量の刻み
+const WEIGHT_STEP_ADDED_IN = { 5: ['アームカール', 'インクラインアームカール'], 10: ['サイドレイズ'] };
 const KINDS = [['strength', '筋トレ', '重量・回数・セット'], ['distTime', '距離・時間', '水泳・自転車など'], ['treadmill', 'トレッドミル', '速度・時間・傾斜'], ['circuit', 'サーキット', '重量・時間(秒)・セット']];
 // セット数で数える種目（筋トレ・サーキット）と、距離/時間で数える有酸素
 const isCardio = k => k === 'distTime' || k === 'treadmill';
@@ -308,8 +310,9 @@ function normalize(d) {
   if (Array.isArray(d.parts)) {
     if (ver < 2) migrateV1(out);
     else for (const [v, names] of Object.entries(MENUS_ADDED_IN)) if (ver < +v) addDefaultMenus(out, names);
-    // v5: アームカール系は 1kg 刻みに（自分で刻みを決めていないメニューだけ）
-    if (ver < 5) out.menus.forEach(m => { if (m.weightStep == null && DEFAULT_WEIGHT_STEP[m.name]) m.weightStep = DEFAULT_WEIGHT_STEP[m.name]; });
+    // アームカール系(v5)・サイドレイズ(v10)は 1kg 刻みに（自分で刻みを決めていないメニューだけ）
+    for (const [v, names] of Object.entries(WEIGHT_STEP_ADDED_IN)) if (ver < +v)
+      out.menus.forEach(m => { if (m.weightStep == null && names.includes(m.name)) m.weightStep = DEFAULT_WEIGHT_STEP[m.name]; });
   }
   return out;
 }
@@ -369,7 +372,7 @@ function save() {
   catch (e) { toast('保存に失敗しました: ' + e.message); }
 }
 // 旧バージョンのデータは移行した内容で保存し直す
-try { if ((JSON.parse(localStorage.getItem(STORE_KEY) || '{"version":9}').version || 1) < DATA_VERSION) save(); } catch (e) { console.error(e); }
+try { if ((JSON.parse(localStorage.getItem(STORE_KEY) || '{"version":10}').version || 1) < DATA_VERSION) save(); } catch (e) { console.error(e); }
 
 const sortLogs = arr => arr.sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt - b.createdAt);
 function lastByMenu() {
