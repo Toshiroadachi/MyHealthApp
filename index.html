@@ -397,7 +397,7 @@ const usedGroups = () => GROUPS.filter(g => data.parts.some(p => p.group === g.i
 const ui = {
   tab: 'record', date: today(), partFilter: 'all', search: '',
   histMonth: today().slice(0, 7), histPart: 'all',
-  graph: { range: '3m', metric: 'sets', by: 'group', part: null, menuId: '', mapRange: '1w', mapView: 'f' },
+  graph: { range: '3m', metric: 'combined', by: 'group', part: null, menuId: '', mapRange: '1w', mapView: 'f' },
   sheet: null, pending: null,
 };
 
@@ -522,7 +522,9 @@ function renderHistory() {
 
 /* ========== render: graph ========== */
 const RANGES = [['1m', '1ヶ月'], ['3m', '3ヶ月'], ['6m', '6ヶ月'], ['1y', '1年'], ['all', '全期間']];
-const METRICS = [['sets', 'セット数', 'セット'], ['reps', '総回数', '回'], ['volume', 'ボリューム', 'kg'], ['distance', '距離', 'km'], ['time', '時間', '分']];
+// 有酸素を筋トレと同じものさしで見るための換算（有酸素10分＝1セット）
+const CARDIO_MIN_PER_SET = 10;
+const METRICS = [['combined', '総合', 'セット換算'], ['sets', 'セット数', 'セット'], ['reps', '総回数', '回'], ['volume', 'ボリューム', 'kg'], ['distance', '距離', 'km'], ['time', '時間', '分']];
 function rangeStart(r) {
   const t = today();
   if (r === 'all') return data.logs.reduce((a, l) => l.date < a ? l.date : a, t);
@@ -543,8 +545,11 @@ function buckets(start, end, unit) {
   const label = k => unit === 'month' ? `${+k.slice(5, 7)}月` : `${+k.slice(5, 7)}/${+k.slice(8, 10)}`;
   return keys.map(k => ({ key: k, label: label(k) }));
 }
+// 1つの記録の「セット換算」の量（筋トレ・サーキットはセット数、有酸素は時間÷10分）
+const setEquiv = l => { const k = logKind(l); return usesWeight(k) ? l.sets : isCardio(k) ? cardioTime(l) / CARDIO_MIN_PER_SET : 0; };
 function metricVal(l, m) {
   const k = logKind(l), st = k === 'strength', ca = isCardio(k);
+  if (m === 'combined') return setEquiv(l);
   return m === 'sets' ? (usesWeight(k) ? l.sets : 0) : m === 'reps' ? (st ? l.reps * l.sets : 0) : m === 'volume' ? volume(l)
     : m === 'distance' ? (ca ? cardioDist(l) : 0) : (ca ? cardioTime(l) : 0);
 }
@@ -692,9 +697,11 @@ function bodyStats(start) {
   let total = 0, cardioN = 0, cardioDistSum = 0, cardioTimeSum = 0;
   for (const l of data.logs) {
     if (l.date < start || l.date > today()) continue;
-    if (isCardio(logKind(l))) { cardioN++; cardioDistSum += cardioDist(l); cardioTimeSum += cardioTime(l); continue; }
+    if (isCardio(logKind(l))) { cardioN++; cardioDistSum += cardioDist(l); cardioTimeSum += cardioTime(l); }
+    const amount = setEquiv(l);
+    if (!amount) continue;
     logParts(l).forEach((p, i) => {
-      const v = l.sets * (i === 0 ? 1 : SUB_WEIGHT), r = regionOf(p);
+      const v = amount * (i === 0 ? 1 : SUB_WEIGHT), r = regionOf(p);
       if (r) byRegion[r] = (byRegion[r] || 0) + v; else others[p.name] = (others[p.name] || 0) + v;
       total += v;
     });
@@ -731,8 +738,8 @@ function renderBodyMap() {
     <div class="card-title"><span>部位マップ</span><span class="sub">${fmtDate(start)}〜</span></div>
     <div class="seg small" style="box-shadow:none;background:var(--soft)">${MAP_RANGES.map(([k, n]) => `<button class="${G.mapRange === k ? 'on' : ''}" data-act="mapRange" data-id="${k}">${n}</button>`).join('')}</div>
     <div class="seg small" style="box-shadow:none;background:var(--soft)">${[['f', '前面'], ['b', '背面']].map(([k, n]) => `<button class="${G.mapView === k ? 'on' : ''}" data-act="mapView" data-id="${k}">${n}</button>`).join('')}</div>
-    ${st.total ? bodySvg(G.mapView, st) : '<div class="empty">この期間の筋トレ記録はありません</div>'}
-    ${st.total ? `<div class="sub" style="margin:4px 0 8px">色が濃いほど多くトレーニングした部位です。割合はセット数で計算（主な部位=1セット、サブ部位=${SUB_WEIGHT}セット）</div>
+    ${st.total ? bodySvg(G.mapView, st) : '<div class="empty">この期間の記録はありません</div>'}
+    ${st.total ? `<div class="sub" style="margin:4px 0 8px">色が濃いほど多くトレーニングした部位です。割合はセット数で計算（主な部位=1セット、サブ部位=${SUB_WEIGHT}セット）。有酸素は${CARDIO_MIN_PER_SET}分＝1セットとして入れています</div>
     ${rows.map(([n, v]) => `<div class="hbar wide"><span>${esc(n)}</span>
       <div class="track"><div class="fill" style="width:${(v / top * 100).toFixed(1)}%;background:#e5484d"></div></div>
       <span class="v">${fmtN(v)} <span class="sub">${Math.round(v / st.total * 100)}%</span></span></div>`).join('')}` : ''}
@@ -767,6 +774,9 @@ function renderGraph() {
   const weeks = Math.max(1, (daysBetween(start, end) + 1) / 7);
   // サブ部位を含めると1つの記録が複数部位に入るので、合計は記録そのものから計算
   const total = logs.reduce((a, l) => a + metricVal(l, G.metric), 0);
+  const strengthSets = logs.reduce((a, l) => a + (usesWeight(logKind(l)) ? l.sets : 0), 0);
+  const cardioLogs = logs.filter(l => isCardio(logKind(l)));
+  const cardioMin = cardioLogs.reduce((a, l) => a + cardioTime(l), 0), cardioKm = cardioLogs.reduce((a, l) => a + cardioDist(l), 0);
 
   const menuOpts = [...new Set(sortLogs([...data.logs]).reverse().map(l => l.menuId))];
   if (!G.menuId || !menuOpts.includes(G.menuId)) G.menuId = menuOpts[0] || '';
@@ -782,6 +792,10 @@ function renderGraph() {
     <div class="kpis">
       ${kpi('トレ日数', days, '日')}${kpi('週平均', fmtN(days / weeks), '日')}${kpi(mLabel, digits === 2 ? fmtN(total, 1) : shortN(total), mUnit)}
     </div>
+    <div class="kpis" style="margin-top:8px">
+      ${kpi('筋トレ', fmtN(strengthSets), 'セット')}${kpi('有酸素', fmtN(cardioMin, 0), '分')}${kpi('有酸素', fmtN(cardioKm, 1), 'km')}
+    </div>
+    ${G.metric === 'combined' ? `<div class="sub" style="margin-top:8px">「総合」は筋トレのセット数と有酸素の時間を合わせて表示します（有酸素${CARDIO_MIN_PER_SET}分＝1セット）</div>` : ''}
   </div>
   <div class="card">
     <div class="card-title"><span>部位別の推移</span><span class="sub">${unit === 'day' ? '日別' : unit === 'week' ? '週別' : '月別'} ・ ${mLabel}</span></div>
